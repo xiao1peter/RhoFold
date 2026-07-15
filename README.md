@@ -66,6 +66,42 @@ conda activate RhoFold
 python setup.py install
 ```
 
+### Fast CUDA/PME relaxation (recommended)
+
+The neural network has legacy dependencies, so the fastest relaxation path uses
+a separate, current OpenMM environment:
+
+```commandline
+conda env create -f ./envs/environment_relax.yaml
+```
+
+First generate the unrelaxed prediction in the original `rhofold` environment:
+
+```commandline
+conda run -n rhofold python inference.py \
+  --input_fas INPUT.fasta \
+  --input_a3m INPUT.a3m \
+  --output_dir OUTPUT_DIR \
+  --device cuda:0 \
+  --relax_steps 0
+```
+
+Then run screening relaxation (100 iterations) with OpenMM 8.5, CUDA, and PME:
+
+```commandline
+conda run -n rhofold-relax python scripts/relax_openmm.py \
+  --input OUTPUT_DIR/unrelaxed_model.pdb \
+  --steps 100 \
+  --device 0
+```
+
+Use `--steps 1000` for final structures. The output defaults to
+`OUTPUT_DIR/relaxed_<steps>_model.pdb`. GPU precision defaults to `single` for
+speed; use `--precision mixed` when higher numerical precision is preferred.
+
+The built-in relaxation in `inference.py` also uses PME and follows the CUDA
+device selected by `--device`, but it remains on the legacy OpenMM version.
+
 ### Download pre-trained model <a name="Pretrained_Model"></a>
 
 The model should be able to automatically download the pre-trained checkpoint before inference. Perform the following manual download in case the automatic download is unavailable.
@@ -194,7 +230,6 @@ RhoFold's training data is available on the [Hugging Face repository](https://hu
 
 This source code is licensed under the Apache license found in the `LICENSE` file
 in the root directory of this source tree.
-
 
 
 

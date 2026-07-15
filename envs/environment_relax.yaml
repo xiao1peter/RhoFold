@@ -1,0 +1,7 @@
+name: rhofold-relax
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - openmm=8.5.1
+  - cuda-version=12

@@ -41,12 +41,15 @@ def main(config):
     logger.info(f'Constructing RhoFold')
     model = RhoFold(rhofold_config)
 
-    logger.info(f'    downloading {config.ckpt}')
-    try:
-        snapshot_download(repo_id='cuhkaih/rhofold', local_dir=Path(config.ckpt).parent)
-    except Exception as e:
-        logger.info(f'    Error: Could not download the checkpoint from Hugging Face (cuhkaih/rhofold) to {Path(config.ckpt).parent}.')
-        raise e
+    if Path(config.ckpt).is_file():
+        logger.info(f'    found local checkpoint {config.ckpt}')
+    else:
+        logger.info(f'    downloading {config.ckpt}')
+        try:
+            snapshot_download(repo_id='cuhkaih/rhofold', local_dir=Path(config.ckpt).parent)
+        except Exception as e:
+            logger.info(f'    Error: Could not download the checkpoint from Hugging Face (cuhkaih/rhofold) to {Path(config.ckpt).parent}.')
+            raise e
         
     logger.info(f'    loading {config.ckpt}')
     model.load_state_dict(torch.load(config.ckpt, map_location=torch.device('cpu'))['model'])
@@ -113,12 +116,23 @@ def main(config):
                                                          confidence=output['plddt'][0].data.cpu().numpy(),
                                                          logger=logger)
 
+    relax_use_gpu = str(config.device).startswith('cuda')
+    relax_device_index = config.device.split(':', 1)[1] if ':' in config.device else '0'
+    del model, outputs, output, node_cords_pred, data_dict
+    if relax_use_gpu:
+        torch.cuda.empty_cache()
+
     # Amber relaxation
     if config.relax_steps is not None:
         relax_steps = int(config.relax_steps)
         if relax_steps > 0:
             with timing(f'Amber Relaxation : {relax_steps} iterations', logger=logger):
-                amber_relax = AmberRelaxation(max_iterations=relax_steps, logger=logger)
+                amber_relax = AmberRelaxation(
+                    max_iterations=relax_steps,
+                    use_gpu=relax_use_gpu,
+                    device_index=relax_device_index,
+                    logger=logger,
+                )
                 relaxed_model = f'{config.output_dir}/relaxed_{relax_steps}_model.pdb'
                 amber_relax.process(unrelaxed_model, relaxed_model)
 

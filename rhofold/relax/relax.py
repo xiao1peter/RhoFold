@@ -29,6 +29,8 @@ class AmberRelaxation(object):
         *,
         max_iterations: int,
         use_gpu: bool = False,
+        device_index: str = '0',
+        precision: str = 'single',
         logger,
     ):
         """Initialize Amber Relaxer.
@@ -39,15 +41,26 @@ class AmberRelaxation(object):
 
         self._max_iterations = max_iterations
         self._use_gpu = use_gpu
+        self._device_index = str(device_index)
+        self._precision = precision
+        self.platform_properties = {}
         self.logger = logger
 
         if self._use_gpu:
             self.platform = mm.Platform.getPlatformByName('CUDA')
-            self.logger.info("    AmberRelaxation: Using GPU")
+            self.platform_properties = {
+                'DeviceIndex': self._device_index,
+                'Precision': self._precision,
+            }
+            self.logger.info("    AmberRelaxation: Using CUDA device %s", self._device_index)
         else:
             try:
                 self.platform = mm.Platform.getPlatformByName('OpenCL')
-                self.logger.info("    AmberRelaxation: Using OpenCL")
+                self.platform_properties = {
+                    'DeviceIndex': self._device_index,
+                    'Precision': self._precision,
+                }
+                self.logger.info("    AmberRelaxation: Using OpenCL device %s", self._device_index)
             except:
                 self.platform = None
                 self.logger.info("    AmberRelaxation: Using CPU")
@@ -81,20 +94,39 @@ class AmberRelaxation(object):
 
         modeller.addSolvent(forcefield, padding=1 * nanometer)
 
-        system = forcefield.createSystem(modeller.topology, nonbondedMethod=NoCutoff, nonbondedCutoff=1 * nanometer,
+        system = forcefield.createSystem(modeller.topology, nonbondedMethod=PME, nonbondedCutoff=1 * nanometer,
                                          constraints=HBonds)
 
         integrator = LangevinIntegrator(300 * kelvin, 1 / picosecond, 0.002 * picoseconds)
 
-        simulation = Simulation(modeller.topology, system, integrator, self.platform)
+        if self.platform is None:
+            simulation = Simulation(modeller.topology, system, integrator)
+        else:
+            simulation = Simulation(
+                modeller.topology,
+                system,
+                integrator,
+                self.platform,
+                self.platform_properties,
+            )
         simulation.context.setPositions(modeller.positions)
+        if self.platform is not None:
+            device_name = self.platform.getPropertyValue(simulation.context, 'DeviceName')
+            precision = self.platform.getPropertyValue(simulation.context, 'Precision')
+            self.logger.info(
+                "    AmberRelaxation: %s, precision=%s, PME",
+                device_name,
+                precision,
+            )
         simulation.reporters.append(StateDataReporter(stdout, 1000, step=True, potentialEnergy=True, temperature=True))
         self.logger.info("    Minimizing ...")
 
         simulation.minimizeEnergy(maxIterations=self._max_iterations)
-        position = simulation.context.getState(getPositions=True).getPositions()
-        energy = simulation.context.getState(getEnergy=True).getPotentialEnergy()
-        app.PDBFile.writeFile(simulation.topology, position, open(pdbout, 'w'))
+        state = simulation.context.getState(getPositions=True, getEnergy=True)
+        position = state.getPositions()
+        energy = state.getPotentialEnergy()
+        with open(pdbout, 'w') as pdb_handle:
+            app.PDBFile.writeFile(simulation.topology, position, pdb_handle)
         self.logger.info('    Energy at Minima is %3.3f kcal/mol' % (energy._value * KcalPerKJ))
 
 
